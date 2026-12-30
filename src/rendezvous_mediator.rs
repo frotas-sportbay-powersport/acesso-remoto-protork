@@ -868,12 +868,7 @@ async fn direct_server(server: ServerPtr) {
                         port,
                         err
                     );
-                    loop {
-                        if port != get_direct_port() {
-                            break;
-                        }
-                        sleep(1.).await;
-                    }
+                    // Retry after the idle delay below, even when the port is unchanged.
                 }
             }
         }
