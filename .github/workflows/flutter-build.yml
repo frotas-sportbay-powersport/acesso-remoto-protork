@@ -176,15 +176,26 @@ jobs:
 
       - name: Install flutter
         id: flutter
-        # arm64 builds with FLUTTER_WINDOWS_ARM_VERSION (>=3.44); x64 stays on FLUTTER_VERSION.
-        # subosito only ships an x64 Windows SDK (Flutter's release manifest lists x64 only),
-        # so it installs x64 on both arches. The arm64 runner re-bootstraps Dart to arm64 in
-        # the next step.
-        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225  # v2.12.0; https://github.com/subosito/flutter-action/issues/277
-        with:
-          channel: "stable"
-          flutter-version: ${{ matrix.job.arch == 'aarch64' && env.FLUTTER_WINDOWS_ARM_VERSION || env.FLUTTER_VERSION }}
-          architecture: x64
+        shell: pwsh
+        env:
+          SDK_VERSION: ${{ matrix.job.arch == 'aarch64' && env.FLUTTER_WINDOWS_ARM_VERSION || env.FLUTTER_VERSION }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'https://storage.googleapis.com/flutter_infra_release/releases'
+          $archive = "stable/windows/flutter_windows_$($env:SDK_VERSION)-stable.zip"
+          $release = (Invoke-RestMethod "$base/releases_windows.json").releases | Where-Object { $_.archive -eq $archive } | Select-Object -First 1
+          if ($release.sha256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'Missing Flutter release hash' }
+          $zip = "$env:RUNNER_TEMP/flutter.zip"
+          Invoke-WebRequest "$base/$archive" -OutFile $zip -MaximumRetryCount 3
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $release.sha256) { throw 'Flutter SHA256 mismatch' }
+          tar.exe -xf $zip -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { throw 'Flutter extraction failed' }
+          $root = "$env:RUNNER_TEMP/flutter"
+          if (!(Test-Path "$root/bin/flutter.bat")) { throw 'Missing flutter.bat' }
+          "CACHE-PATH=$root" >> $env:GITHUB_OUTPUT
+          "FLUTTER_ROOT=$root" >> $env:GITHUB_ENV
+          "$root/bin" >> $env:GITHUB_PATH
+          "$root/bin/cache/dart-sdk/bin" >> $env:GITHUB_PATH
 
       - name: Force arm64 Dart SDK + engine
         # The x64 SDK subosito installs bundles an x64 Dart with a matching engine-dart-sdk.stamp,
@@ -228,7 +239,7 @@ jobs:
           flutter precache --windows
           Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
           Expand-Archive -Path windows-x64-release.zip -DestinationPath windows-x64-release
-          mv -Force windows-x64-release/*  C:/hostedtoolcache/windows/flutter/stable-${{ env.FLUTTER_VERSION }}-x64/bin/cache/artifacts/engine/windows-x64-release/
+          mv -Force windows-x64-release/*  "$env:FLUTTER_ROOT/bin/cache/artifacts/engine/windows-x64-release/"
 
       - name: Patch flutter
         # x64 stays on Flutter 3.24.5, which needs the dropdown filter patch.
