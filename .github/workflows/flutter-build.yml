@@ -194,6 +194,30 @@ jobs:
           pub const NOT_REGISTERED: &str = "Computer not registered in the directory";
           '@
           Edit-Once $dir 'bail!("Computer not registered in the directory; connect by Windows user name after registration");' 'bail!("{}", NOT_REGISTERED);'
+          # A typed IP keeps working when neither the secure port nor the relay can be opened.
+          # Failed identity checks happen later and still stop the connection.
+          Edit-Once $dir @'
+              let peer = hbb_common::tokio::task::spawn_blocking(move || resolve(&id)).await??;
+          '@ @'
+              let by_ip = private_ip(&id);
+              let peer = hbb_common::tokio::task::spawn_blocking(move || resolve(&id)).await??;
+          '@
+          Edit-Once $dir @'
+                  None => crate::client::Client::request_relay(&peer.peer_id,
+                      "192.168.1.95:21117".to_owned(), "192.168.1.95:21116", true,
+                      key, token, conn_type, switch_code).await?,
+          '@ @'
+                  None => match crate::client::Client::request_relay(&peer.peer_id,
+                      "192.168.1.95:21117".to_owned(), "192.168.1.95:21116", true,
+                      key, token, conn_type, switch_code).await {
+                      Ok(conn) => conn,
+                      Err(error) if by_ip && !force_relay => {
+                          log::warn!("Relay unavailable for a typed IP: {error}");
+                          bail!("{}", NOT_REGISTERED);
+                      }
+                      Err(error) => return Err(error),
+                  },
+          '@
           # Only an IP that is absent from the directory uses the legacy direct port 21118.
           # Failed identity checks and "lan-" identities still stop the connection.
           Edit-Once 'src/client.rs' @'
