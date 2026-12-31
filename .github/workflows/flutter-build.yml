@@ -200,7 +200,49 @@ jobs:
           if (!$code.Contains($guard)) { throw 'Missing update setting' }
           $default = 'let protork_default = cfg!(target_os = "windows") && crate::get_app_name() == "Acesso Remoto Protork" && config::Config::get_option(config::keys::OPTION_ALLOW_AUTO_UPDATE).is_empty();'
           $code = $code.Replace($guard, $default + [Environment]::NewLine + '    ' + $guard.Replace('manually ||', 'manually || protork_default ||'))
+          $code = $code.Replace('    CheckUpdate,', "    OnOpen,`n    CheckUpdate,").Replace('Ok(UpdateMsg::CheckUpdate) | Err(_) =>', 'Ok(UpdateMsg::OnOpen) | Ok(UpdateMsg::CheckUpdate) | Err(_) =>')
+          $code = $code.Replace('if last_check_time.elapsed() < MIN_INTERVAL {', 'if last_check_time.elapsed() < (if matches!(&recv_res, Ok(UpdateMsg::OnOpen)) { Duration::from_secs(45) } else { MIN_INTERVAL }) {')
+          $code += @'
+
+          pub fn check_on_open() {
+              let _ = TX_MSG.lock().unwrap().send(UpdateMsg::OnOpen);
+          }
+          '@
           [IO.File]::WriteAllText($up, $code)
+          $ipc = (Resolve-Path 'src/ipc.rs').Path
+          $s = [IO.File]::ReadAllText($ipc)
+          $s = $s.Replace('    InstallOption(Option<(String, String)>),', "    ProtorkCheckOnOpen,`n    InstallOption(Option<(String, String)>),")
+          $s = $s.Replace('        Data::Config((name, value)) => match value {', @'
+                  Data::ProtorkCheckOnOpen => {
+                      if crate::is_server() && crate::platform::is_installed() {
+                          crate::updater::check_on_open();
+                      }
+                  }
+                  Data::Config((name, value)) => match value {
+          '@
+          )
+          $s += @'
+
+          #[tokio::main(flavor = "current_thread")]
+          pub async fn notify_protork_open() -> ResultType<()> {
+              let mut c = connect(1000, "").await?;
+              c.send(&Data::ProtorkCheckOnOpen).await?;
+              Ok(())
+          }
+          '@
+          [IO.File]::WriteAllText($ipc, $s)
+          $ffi = (Resolve-Path 'src/flutter_ffi.rs').Path
+          $s = [IO.File]::ReadAllText($ffi).Replace('pub fn main_get_software_update_url() {', @'
+          pub fn main_get_software_update_url() {
+              if crate::get_app_name() == "Acesso Remoto Protork" {
+                  std::thread::spawn(|| { let _ = crate::ipc::notify_protork_open(); });
+                  return;
+              }
+          '@
+          )
+          [IO.File]::WriteAllText($ffi, $s)
+          $home = $home.Replace('    super.initState();', "    super.initState();`n    bind.mainGetSoftwareUpdateUrl();")
+          [IO.File]::WriteAllText($file, $home)
 
       - name: Restore bridge files
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
