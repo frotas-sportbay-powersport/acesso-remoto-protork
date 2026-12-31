@@ -178,6 +178,30 @@ jobs:
           if (!$s.Contains($old) -or !$s.Contains('protork_directory::start_listener')) { throw 'Unexpected baseline' }
           [IO.File]::WriteAllText((Resolve-Path $p), $s.Replace($old,'                    // Retry after the idle delay below, even when the port is unchanged.'))
 
+      - name: Show local ID and IP together on Windows
+        shell: pwsh
+        run: |
+          $file = (Resolve-Path 'flutter/lib/desktop/pages/desktop_home_page.dart').Path
+          $home = [IO.File]::ReadAllText($file)
+          $ip = '      if (!isOutgoingOnly) buildLocalIpBoard(context),'
+          $id = '      if (!isOutgoingOnly) buildIDBoard(context),'
+          if (!$home.Contains($ip) -or !$home.Contains('buildIDBoard(BuildContext context)')) { throw 'Missing local ID or IP widget' }
+          if (!$home.Contains($id)) { $home = $home.Replace($ip, $id + [Environment]::NewLine + $ip) }
+          foreach ($row in @($id, $ip, 'if (!isOutgoingOnly) buildPasswordBoard(context),')) {
+            if ([regex]::Matches($home, [regex]::Escape($row)).Count -ne 1) { throw 'Invalid local access panel' }
+          }
+          $tip = 'Acesso pela rede interna usando o IP e a senha deste computador.'
+          if (!$home.Contains($tip)) { throw 'Missing home subtitle' }
+          $home = $home.Replace($tip, "ProTork 1.4.9  ·  Build $env:GITHUB_RUN_NUMBER")
+          [IO.File]::WriteAllText($file, $home)
+          $up = (Resolve-Path 'src/updater.rs').Path
+          $code = [IO.File]::ReadAllText($up)
+          $guard = 'if !(manually || config::Config::get_bool_option(config::keys::OPTION_ALLOW_AUTO_UPDATE)) {'
+          if (!$code.Contains($guard)) { throw 'Missing update setting' }
+          $default = 'let protork_default = cfg!(target_os = "windows") && crate::get_app_name() == "Acesso Remoto Protork" && config::Config::get_option(config::keys::OPTION_ALLOW_AUTO_UPDATE).is_empty();'
+          $code = $code.Replace($guard, $default + [Environment]::NewLine + '    ' + $guard.Replace('manually ||', 'manually || protork_default ||'))
+          [IO.File]::WriteAllText($up, $code)
+
       - name: Restore bridge files
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
