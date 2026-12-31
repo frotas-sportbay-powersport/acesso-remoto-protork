@@ -240,6 +240,26 @@ jobs:
           # Second retired ID server key, used by builds made after 2026-09-22.
           Edit-Once 'src/server.rs' '"" | "gaPGaYPLnkStKg8zM1jXGUkwEE06yzV7+Su2tAgPBhk="' '"" | "gaPGaYPLnkStKg8zM1jXGUkwEE06yzV7+Su2tAgPBhk=" | "Omy2vdmxGX0YSlWnKKzKnHux6vg2zF6OE2nuw1CXNKg="'
 
+      - name: Let the toolbar arrow collapse and expand the session toolbar
+        shell: pwsh
+        run: |
+          $full = (Resolve-Path 'flutter/lib/desktop/widgets/remote_toolbar.dart').Path
+          $text = [IO.File]::ReadAllText($full).Replace("`r`n", "`n")
+          $old = "  switchCollapse(SessionID sessionId) async {`n    collapse.value = false;`n  }"
+          $new = "  switchCollapse(SessionID sessionId) async {`n    collapse.value = !collapse.value;`n  }"
+          if ([regex]::Matches($text, [regex]::Escape($old)).Count -ne 1) { throw 'Unexpected toolbar baseline' }
+          [IO.File]::WriteAllText($full, $text.Replace($old, $new))
+
+      - name: Report the build number to the internal server
+        shell: pwsh
+        run: |
+          $full = (Resolve-Path 'src/hbbs_http/sync.rs').Path
+          $text = [IO.File]::ReadAllText($full).Replace("`r`n", "`n")
+          $old = '                    v["version"] = json!(crate::VERSION);'
+          $new = $old + "`n" + '                    v["protork_build"] = json!(option_env!("GITHUB_RUN_NUMBER").unwrap_or(""));'
+          if ([regex]::Matches($text, [regex]::Escape($old)).Count -ne 1) { throw 'Unexpected sysinfo baseline' }
+          [IO.File]::WriteAllText($full, $text.Replace($old, $new))
+
       - name: Show local ID and IP together on Windows
         shell: pwsh
         run: |
