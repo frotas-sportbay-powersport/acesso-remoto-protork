@@ -178,6 +178,44 @@ jobs:
           if (!$s.Contains($old) -or !$s.Contains('protork_directory::start_listener')) { throw 'Unexpected baseline' }
           [IO.File]::WriteAllText((Resolve-Path $p), $s.Replace($old,'                    // Retry after the idle delay below, even when the port is unchanged.'))
 
+      - name: Connect by plain IP to computers outside the directory
+        shell: pwsh
+        run: |
+          function Edit-Once($path, $old, $new) {
+            $full = (Resolve-Path $path).Path
+            $text = [IO.File]::ReadAllText($full).Replace("`r`n", "`n")
+            $old = $old.Replace("`r`n", "`n"); $new = $new.Replace("`r`n", "`n")
+            if ([regex]::Matches($text, [regex]::Escape($old)).Count -ne 1) { throw "Unexpected baseline: $path" }
+            [IO.File]::WriteAllText($full, $text.Replace($old, $new))
+          }
+          $dir = 'src/protork_directory.rs'
+          Edit-Once $dir 'const PORT: u16 = 21120;' @'
+          const PORT: u16 = 21120;
+          pub const NOT_REGISTERED: &str = "Computer not registered in the directory";
+          '@
+          Edit-Once $dir 'bail!("Computer not registered in the directory; connect by Windows user name after registration");' 'bail!("{}", NOT_REGISTERED);'
+          # Only an IP that is absent from the directory uses the legacy direct port 21118.
+          # Failed identity checks and "lan-" identities still stop the connection.
+          Edit-Once 'src/client.rs' @'
+                      let (conn, pk, direct) = crate::protork_directory::connect(peer.to_owned(),
+                          key, token, conn_type, &interface.get_switch_code(), interface.is_force_relay()).await?;
+                      return Ok(((conn, direct, Some(pk), None, if direct { "TCP" } else { "Relay" }), (0, "".to_owned()), false));
+          '@ @'
+                      match crate::protork_directory::connect(peer.to_owned(),
+                          key, token, conn_type, &interface.get_switch_code(), interface.is_force_relay()).await {
+                          Ok((conn, pk, direct)) => {
+                              return Ok(((conn, direct, Some(pk), None, if direct { "TCP" } else { "Relay" }), (0, "".to_owned()), false));
+                          }
+                          Err(error) if !peer.starts_with("lan-")
+                              && error.to_string() == crate::protork_directory::NOT_REGISTERED => {
+                              log::info!("Peer not in the directory, using the direct IP port");
+                          }
+                          Err(error) => return Err(error),
+                      }
+          '@
+          # Second retired ID server key, used by builds made after 2026-09-22.
+          Edit-Once 'src/server.rs' '"" | "gaPGaYPLnkStKg8zM1jXGUkwEE06yzV7+Su2tAgPBhk="' '"" | "gaPGaYPLnkStKg8zM1jXGUkwEE06yzV7+Su2tAgPBhk=" | "Omy2vdmxGX0YSlWnKKzKnHux6vg2zF6OE2nuw1CXNKg="'
+
       - name: Show local ID and IP together on Windows
         shell: pwsh
         run: |
